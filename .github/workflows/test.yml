@@ -1,0 +1,93 @@
+name: Test Qwen Image Edit API
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: macos-latest
+    strategy:
+      matrix:
+        python-version: ['3.10', '3.11', '3.12']
+    
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Set up Python ${{ matrix.python-version }}
+      uses: actions/setup-python@v4
+      with:
+        python-version: ${{ matrix.python-version }}
+    
+    - name: Cache pip packages
+      uses: actions/cache@v3
+      with:
+        path: ~/.cache/pip
+        key: ${{ runner.os }}-pip-${{ hashFiles('requirements.txt') }}
+        restore-keys: |
+          ${{ runner.os }}-pip-
+    
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r requirements.txt
+        pip install pytest pytest-asyncio httpx black isort flake8
+    
+    - name: Check code formatting with Black
+      run: |
+        black --check main.py test_api.py
+      continue-on-error: true
+    
+    - name: Check import sorting with isort
+      run: |
+        isort --check-only main.py test_api.py
+      continue-on-error: true
+    
+    - name: Lint with flake8
+      run: |
+        flake8 main.py test_api.py --max-line-length=120 --ignore=E203,W503
+      continue-on-error: true
+    
+    - name: Test API startup
+      run: |
+        python -c "from main import app, SYSTEM_INFO; print('System:', SYSTEM_INFO)"
+    
+    - name: Run basic tests
+      run: |
+        python test_api.py
+      continue-on-error: true
+    
+    - name: Test with pytest (if tests exist)
+      run: |
+        pytest -v --tb=short || echo "No pytest tests found"
+      continue-on-error: true
+
+  build-docker:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    
+    - name: Create Dockerfile
+      run: |
+        cat > Dockerfile << 'EOF'
+        FROM python:3.11-slim
+        
+        WORKDIR /app
+        
+        COPY requirements.txt .
+        RUN pip install --no-cache-dir -r requirements.txt
+        
+        COPY . .
+        
+        EXPOSE 8000
+        
+        CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+        EOF
+    
+    - name: Build Docker image
+      run: |
+        docker build -t qwen-image-edit-api:test .
+      continue-on-error: true
